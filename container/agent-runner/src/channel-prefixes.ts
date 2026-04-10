@@ -5,6 +5,7 @@ export const CHANNEL_PREFIXES: Record<string, string> = {
   qq: 'qq:',
   wechat: 'wechat:',
   dingtalk: 'dingtalk:',
+  qqob: 'qqob:',
 };
 
 /** Determine the channel type from a JID string. Returns 'web' for unrecognized prefixes. */

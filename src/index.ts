@@ -122,6 +122,7 @@ import {
   getUserQQConfig,
   getUserWeChatConfig,
   getUserDingTalkConfig,
+  getUserQQOneBotConfig,
   getSystemSettings,
   saveUserFeishuConfig,
   saveUserTelegramConfig,
@@ -133,6 +134,7 @@ import type {
   QQConnectConfig,
   WeChatConnectConfig,
   DingTalkConnectConfig,
+  QQOneBotConnectConfig,
 } from './im-manager.js';
 import { GroupQueue } from './group-queue.js';
 import { startSchedulerLoop, triggerTaskNow } from './task-scheduler.js';
@@ -6864,6 +6866,7 @@ async function connectUserIMChannels(
   qqConfig?: QQConnectConfig | null,
   wechatConfig?: WeChatConnectConfig | null,
   dingtalkConfig?: DingTalkConnectConfig | null,
+  qqobConfig?: QQOneBotConnectConfig | null,
   ignoreMessagesBefore?: number,
 ): Promise<{
   feishu: boolean;
@@ -6871,6 +6874,7 @@ async function connectUserIMChannels(
   qq: boolean;
   wechat: boolean;
   dingtalk: boolean;
+  qqob: boolean;
 }> {
   const onNewChat = buildOnNewChat(userId, homeFolder);
   const resolveGroupFolder = (chatJid: string): string | undefined => {
@@ -7000,7 +7004,29 @@ async function connectUserIMChannels(
     );
   }
 
-  return { feishu, telegram, qq, wechat, dingtalk };
+  let qqob = false;
+  if (
+    qqobConfig &&
+    qqobConfig.enabled !== false &&
+    qqobConfig.wsUrl
+  ) {
+    qqob = await imManager.connectUserQQOneBot(
+      userId,
+      qqobConfig,
+      onNewChat,
+      buildIsChatAuthorized(userId),
+      buildOnPairAttempt(userId),
+      {
+        onCommand: handleCommand,
+        ignoreMessagesBefore,
+        resolveGroupFolder,
+        resolveEffectiveChatJid,
+        onAgentMessage,
+      },
+    );
+  }
+
+  return { feishu, telegram, qq, wechat, dingtalk, qqob };
 }
 
 function movePathWithFallback(src: string, dst: string): void {
@@ -7406,7 +7432,7 @@ async function main(): Promise<void> {
   // Reload a per-user IM channel (hot-reload on user-im config save)
   const reloadUserIMConfig = async (
     userId: string,
-    channel: 'feishu' | 'telegram' | 'qq' | 'wechat' | 'dingtalk',
+    channel: 'feishu' | 'telegram' | 'qq' | 'wechat' | 'dingtalk' | 'qqob',
   ): Promise<boolean> => {
     const homeGroup = getUserHomeGroup(userId);
     if (!homeGroup) {
@@ -7546,6 +7572,33 @@ async function main(): Promise<void> {
       }
       logger.info({ userId }, 'User DingTalk channel disabled via hot-reload');
       return false;
+    } else if (channel === 'qqob') {
+      await imManager.disconnectUserQQOneBot(userId);
+      const config = getUserQQOneBotConfig(userId);
+      if (config && config.enabled !== false && config.wsUrl) {
+        const connected = await imManager.connectUserQQOneBot(
+          userId,
+          config,
+          onNewChat,
+          buildIsChatAuthorized(userId),
+          buildOnPairAttempt(userId),
+          {
+            onCommand: handleCommand,
+            ignoreMessagesBefore,
+            resolveGroupFolder: (chatJid: string) =>
+              resolveEffectiveFolder(chatJid),
+            resolveEffectiveChatJid: buildResolveEffectiveChatJid(),
+            onAgentMessage: buildOnAgentMessage(),
+          },
+        );
+        logger.info(
+          { userId, connected },
+          'User QQOneBot connection hot-reloaded',
+        );
+        return connected;
+      }
+      logger.info({ userId }, 'User QQOneBot channel disabled via hot-reload');
+      return false;
     } else {
       // WeChat
       await imManager.disconnectUserWeChat(userId);
@@ -7616,6 +7669,8 @@ async function main(): Promise<void> {
       imManager.isWeChatConnected(userId),
     isUserDingTalkConnected: (userId: string) =>
       imManager.isDingTalkConnected(userId),
+    isUserQQOneBotConnected: (userId: string) =>
+      imManager.isQQOneBotConnected(userId),
     processAgentConversation,
     getFeishuChatInfo: (userId: string, chatId: string) =>
       imManager.getFeishuChatInfo(userId, chatId),
@@ -7937,6 +7992,7 @@ async function main(): Promise<void> {
     const userQQ = getUserQQConfig(user.id);
     const userWeChat = getUserWeChatConfig(user.id);
     const userDingTalk = getUserDingTalkConfig(user.id);
+    const userQQOneBot = getUserQQOneBotConfig(user.id);
 
     // Determine effective Feishu config: per-user > global (admin only)
     let effectiveFeishu: FeishuConnectConfig | null = null;
@@ -8008,12 +8064,22 @@ async function main(): Promise<void> {
       };
     }
 
+    let effectiveQQOneBot: QQOneBotConnectConfig | null = null;
+    if (userQQOneBot && userQQOneBot.wsUrl) {
+      effectiveQQOneBot = {
+        wsUrl: userQQOneBot.wsUrl,
+        accessToken: userQQOneBot.accessToken,
+        enabled: userQQOneBot.enabled,
+      };
+    }
+
     if (
       !effectiveFeishu &&
       !effectiveTelegram &&
       !effectiveQQ &&
       !effectiveWeChat &&
-      !effectiveDingTalk
+      !effectiveDingTalk &&
+      !effectiveQQOneBot
     )
       continue;
 
@@ -8026,6 +8092,7 @@ async function main(): Promise<void> {
         effectiveQQ,
         effectiveWeChat,
         effectiveDingTalk,
+        effectiveQQOneBot,
         Date.now(),
       );
       if (result.feishu) anyFeishuConnected = true;
@@ -8037,6 +8104,7 @@ async function main(): Promise<void> {
           qq: result.qq,
           wechat: result.wechat,
           dingtalk: result.dingtalk,
+          qqob: result.qqob,
         },
         'User IM channels connected',
       );

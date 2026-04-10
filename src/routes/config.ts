@@ -72,6 +72,8 @@ import {
   saveUserWeChatConfig,
   getUserDingTalkConfig,
   saveUserDingTalkConfig,
+  getUserQQOneBotConfig,
+  saveUserQQOneBotConfig,
   updateAllSessionCredentials,
 } from '../runtime-config.js';
 import type {
@@ -101,7 +103,7 @@ const configRoutes = new Hono<{ Variables: Variables }>();
  */
 function countOtherEnabledImChannels(
   userId: string,
-  excludeChannel: 'feishu' | 'telegram' | 'qq' | 'wechat' | 'dingtalk',
+  excludeChannel: 'feishu' | 'telegram' | 'qq' | 'wechat' | 'dingtalk' | 'qqob',
 ): number {
   let count = 0;
   if (excludeChannel !== 'feishu' && getUserFeishuConfig(userId)?.enabled)
@@ -112,6 +114,8 @@ function countOtherEnabledImChannels(
     count++;
   if (excludeChannel !== 'qq' && getUserQQConfig(userId)?.enabled) count++;
   if (excludeChannel !== 'dingtalk' && getUserDingTalkConfig(userId)?.enabled)
+    count++;
+  if (excludeChannel !== 'qqob' && getUserQQOneBotConfig(userId)?.enabled)
     count++;
   return count;
 }
@@ -1295,6 +1299,7 @@ configRoutes.get('/user-im/status', authMiddleware, (c) => {
     qq: deps?.isUserQQConnected?.(user.id) ?? false,
     wechat: deps?.isUserWeChatConnected?.(user.id) ?? false,
     dingtalk: deps?.isUserDingTalkConnected?.(user.id) ?? false,
+    qqob: deps?.isUserQQOneBotConnected?.(user.id) ?? false,
   });
 });
 
@@ -2331,6 +2336,243 @@ configRoutes.post('/user-im/wechat/disconnect', authMiddleware, async (c) => {
     return c.json({ error: message }, 500);
   }
 });
+
+// ─── QQ OneBot User IM Config ──────────────────────────────────
+
+function maskQQOneBotToken(token: string): string | null {
+  if (!token) return null;
+  if (token.length <= 8) return '***';
+  return token.slice(0, 4) + '***' + token.slice(-4);
+}
+
+configRoutes.get('/user-im/qqob', authMiddleware, (c) => {
+  const user = c.get('user') as AuthUser;
+  try {
+    const config = getUserQQOneBotConfig(user.id);
+    const connected = deps?.isUserQQOneBotConnected?.(user.id) ?? false;
+    if (!config) {
+      return c.json({
+        wsUrl: '',
+        hasAccessToken: false,
+        accessTokenMasked: null,
+        enabled: false,
+        updatedAt: null,
+        connected,
+      });
+    }
+    return c.json({
+      wsUrl: config.wsUrl,
+      hasAccessToken: !!config.accessToken,
+      accessTokenMasked: maskQQOneBotToken(config.accessToken),
+      enabled: config.enabled ?? false,
+      updatedAt: config.updatedAt,
+      connected,
+    });
+  } catch (err) {
+    logger.error({ err }, 'Failed to load user QQOneBot config');
+    return c.json({ error: 'Failed to load user QQOneBot config' }, 500);
+  }
+});
+
+configRoutes.put('/user-im/qqob', authMiddleware, async (c) => {
+  const user = c.get('user') as AuthUser;
+  const body = await c.req.json().catch(() => ({}));
+  const { wsUrl, accessToken, clearAccessToken, enabled } = body as {
+    wsUrl?: string;
+    accessToken?: string;
+    clearAccessToken?: boolean;
+    enabled?: boolean;
+  };
+
+  // Billing: check IM channel limit when enabling
+  if (enabled === true && isBillingEnabled()) {
+    const currentConfig = getUserQQOneBotConfig(user.id);
+    if (!currentConfig?.enabled) {
+      const limit = checkImChannelLimit(
+        user.id,
+        user.role,
+        countOtherEnabledImChannels(user.id, 'qqob'),
+      );
+      if (!limit.allowed) {
+        return c.json({ error: limit.reason }, 403);
+      }
+    }
+  }
+
+  const current = getUserQQOneBotConfig(user.id);
+  const next = {
+    wsUrl: current?.wsUrl || '',
+    accessToken: current?.accessToken || '',
+    enabled: current?.enabled ?? true,
+  };
+  if (typeof wsUrl === 'string') {
+    next.wsUrl = wsUrl.trim();
+  }
+  if (typeof accessToken === 'string') {
+    const token = accessToken.trim();
+    if (token) next.accessToken = token;
+  } else if (clearAccessToken === true) {
+    next.accessToken = '';
+  }
+  if (typeof enabled === 'boolean') {
+    next.enabled = enabled;
+  } else if (!current && next.wsUrl) {
+    next.enabled = true;
+  }
+
+  try {
+    const saved = saveUserQQOneBotConfig(user.id, {
+      wsUrl: next.wsUrl,
+      accessToken: next.accessToken,
+      enabled: next.enabled,
+    });
+
+    // Hot-reload: reconnect user's QQOneBot channel
+    if (deps?.reloadUserIMConfig) {
+      try {
+        await deps.reloadUserIMConfig(user.id, 'qqob');
+      } catch (err) {
+        logger.warn(
+          { err, userId: user.id },
+          'Failed to hot-reload user QQOneBot connection',
+        );
+      }
+    }
+
+    const connected = deps?.isUserQQOneBotConnected?.(user.id) ?? false;
+    return c.json({
+      wsUrl: saved.wsUrl,
+      hasAccessToken: !!saved.accessToken,
+      accessTokenMasked: maskQQOneBotToken(saved.accessToken),
+      enabled: saved.enabled ?? false,
+      updatedAt: saved.updatedAt,
+      connected,
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Invalid QQOneBot config payload';
+    logger.warn({ err }, 'Invalid user QQOneBot config payload');
+    return c.json({ error: message }, 400);
+  }
+});
+
+configRoutes.post('/user-im/qqob/test', authMiddleware, async (c) => {
+  const user = c.get('user') as AuthUser;
+  const config = getUserQQOneBotConfig(user.id);
+  if (!config?.wsUrl) {
+    return c.json({ error: 'QQOneBot WebSocket URL not configured' }, 400);
+  }
+
+  try {
+    // Test by connecting WebSocket briefly
+    const WebSocket = (await import('ws')).default;
+    const headers: Record<string, string> = {};
+    if (config.accessToken) {
+      headers['Authorization'] = `Bearer ${config.accessToken}`;
+    }
+
+    const result = await new Promise<{ success: boolean; message: string }>(
+      (resolve) => {
+        const ws = new WebSocket(config.wsUrl, { headers, timeout: 10000 });
+        const timer = setTimeout(() => {
+          ws.terminate();
+          resolve({ success: false, message: 'Connection timeout (10s)' });
+        }, 10000);
+
+        ws.on('open', () => {
+          clearTimeout(timer);
+          ws.close();
+          resolve({ success: true, message: 'WebSocket connected successfully' });
+        });
+
+        ws.on('error', (err: Error) => {
+          clearTimeout(timer);
+          resolve({ success: false, message: `Connection failed: ${err.message}` });
+        });
+      },
+    );
+
+    if (result.success) {
+      return c.json({ success: true, message: result.message });
+    }
+    return c.json({ error: result.message }, 400);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'QQOneBot connection test failed';
+    return c.json({ error: message }, 400);
+  }
+});
+
+configRoutes.post(
+  '/user-im/qqob/pairing-code',
+  authMiddleware,
+  async (c) => {
+    const user = c.get('user') as AuthUser;
+    const config = getUserQQOneBotConfig(user.id);
+    if (!config?.wsUrl) {
+      return c.json(
+        { error: 'QQOneBot WebSocket URL not configured' },
+        400,
+      );
+    }
+
+    try {
+      const { generatePairingCode } = await import('../telegram-pairing.js');
+      const result = generatePairingCode(user.id);
+      return c.json(result);
+    } catch (err) {
+      const message =
+        err instanceof Error
+          ? err.message
+          : 'Failed to generate pairing code';
+      logger.warn({ err }, 'Failed to generate QQOneBot pairing code');
+      return c.json({ error: message }, 500);
+    }
+  },
+);
+
+configRoutes.get('/user-im/qqob/paired-chats', authMiddleware, (c) => {
+  const user = c.get('user') as AuthUser;
+  const groups = (deps?.getRegisteredGroups() ?? {}) as Record<
+    string,
+    { name: string; added_at: string; created_by?: string }
+  >;
+  const chats: Array<{ jid: string; name: string; addedAt: string }> = [];
+  for (const [jid, group] of Object.entries(groups)) {
+    if (jid.startsWith('qqob:') && group.created_by === user.id) {
+      chats.push({ jid, name: group.name, addedAt: group.added_at });
+    }
+  }
+  return c.json({ chats });
+});
+
+configRoutes.delete(
+  '/user-im/qqob/paired-chats/:jid',
+  authMiddleware,
+  (c) => {
+    const user = c.get('user') as AuthUser;
+    const jid = decodeURIComponent(c.req.param('jid'));
+
+    if (!jid.startsWith('qqob:')) {
+      return c.json({ error: 'Invalid QQOneBot chat JID' }, 400);
+    }
+
+    const groups = deps?.getRegisteredGroups() ?? {};
+    const group = groups[jid];
+    if (!group) {
+      return c.json({ error: 'Chat not found' }, 404);
+    }
+    if (group.created_by !== user.id) {
+      return c.json({ error: 'Not authorized to remove this chat' }, 403);
+    }
+
+    deleteRegisteredGroup(jid);
+    deleteChatHistory(jid);
+    delete groups[jid];
+    logger.info({ jid, userId: user.id }, 'QQOneBot chat unpaired');
+    return c.json({ success: true });
+  },
+);
 
 // ─── IM Binding management (bindings panoramic page) ────────────
 

@@ -15,12 +15,14 @@ import {
   createQQChannel,
   createWeChatChannel,
   createDingTalkChannel,
+  createQQOneBotChannel,
 } from './im-channel.js';
 import { parseFeishuRouteTarget, type FeishuConnectionConfig } from './feishu.js';
 import type { TelegramConnectionConfig } from './telegram.js';
 import type { QQConnectionConfig } from './qq.js';
 import type { WeChatConnectionConfig } from './wechat.js';
 import type { DingTalkConnectionConfig } from './dingtalk.js';
+import type { QQOneBotConnectionConfig } from './qq-onebot.js';
 import type { StreamingSession } from './im-channel.js';
 import { getRegisteredGroup, getJidsByFolder } from './db.js';
 import { getUserDingTalkConfig } from './runtime-config.js';
@@ -62,6 +64,12 @@ export interface WeChatConnectConfig {
 export interface DingTalkConnectConfig {
   clientId: string;
   clientSecret: string;
+  enabled?: boolean;
+}
+
+export interface QQOneBotConnectConfig {
+  wsUrl: string;
+  accessToken?: string;
   enabled?: boolean;
 }
 
@@ -585,6 +593,68 @@ class IMConnectionManager {
 
   async disconnectUserDingTalk(userId: string): Promise<void> {
     await this.disconnectChannel(userId, 'dingtalk');
+  }
+
+  /**
+   * Connect a QQ OneBot instance for a specific user.
+   */
+  async connectUserQQOneBot(
+    userId: string,
+    config: QQOneBotConnectConfig,
+    onNewChat: (chatJid: string, chatName: string) => void,
+    isChatAuthorized?: (jid: string) => boolean,
+    onPairAttempt?: (
+      jid: string,
+      chatName: string,
+      code: string,
+    ) => Promise<boolean>,
+    options?: {
+      onCommand?: (chatJid: string, command: string) => Promise<string | null>;
+      ignoreMessagesBefore?: number;
+      resolveGroupFolder?: (jid: string) => string | undefined;
+      resolveEffectiveChatJid?: (
+        chatJid: string,
+      ) => { effectiveJid: string; agentId: string | null } | null;
+      onAgentMessage?: (baseChatJid: string, agentId: string) => void;
+    },
+  ): Promise<boolean> {
+    if (!config.wsUrl) {
+      logger.info({ userId }, 'QQOneBot config empty, skipping connection');
+      return false;
+    }
+
+    const channel = createQQOneBotChannel({
+      wsUrl: config.wsUrl,
+      accessToken: config.accessToken,
+    });
+
+    return this.connectChannel(userId, 'qqob', channel, {
+      onReady: () => {
+        logger.info({ userId }, 'User QQOneBot connected');
+      },
+      onNewChat,
+      isChatAuthorized,
+      onPairAttempt,
+      onCommand: options?.onCommand,
+      ignoreMessagesBefore: options?.ignoreMessagesBefore,
+      resolveGroupFolder: options?.resolveGroupFolder,
+      resolveEffectiveChatJid: options?.resolveEffectiveChatJid,
+      onAgentMessage: options?.onAgentMessage,
+    });
+  }
+
+  async disconnectUserQQOneBot(userId: string): Promise<void> {
+    await this.disconnectChannel(userId, 'qqob');
+  }
+
+  isQQOneBotConnected(userId: string): boolean {
+    const conn = this.connections.get(userId);
+    return conn?.channels.get('qqob')?.isConnected() ?? false;
+  }
+
+  /** Get the QQ OneBot channel for a user */
+  getQQOneBotConnection(userId: string): IMChannel | undefined {
+    return this.connections.get(userId)?.channels.get('qqob');
   }
 
   /**

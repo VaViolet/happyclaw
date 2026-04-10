@@ -3060,6 +3060,25 @@ interface QQSecretPayload {
   appSecret: string;
 }
 
+export interface UserQQOneBotConfig {
+  wsUrl: string;
+  accessToken: string;
+  enabled?: boolean;
+  updatedAt: string | null;
+}
+
+interface StoredQQOneBotProviderConfigV1 {
+  version: 1;
+  wsUrl: string;
+  enabled?: boolean;
+  updatedAt: string;
+  secret: EncryptedSecrets;
+}
+
+interface QQOneBotSecretPayload {
+  accessToken: string;
+}
+
 function userImDir(userId: string): string {
   if (!/^[a-zA-Z0-9_-]+$/.test(userId)) {
     throw new Error('Invalid userId');
@@ -3376,6 +3395,62 @@ export function saveUserDingTalkConfig(
   const dir = userImDir(userId);
   fs.mkdirSync(dir, { recursive: true });
   const filePath = path.join(dir, 'dingtalk.json');
+  const tmp = `${filePath}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
+  fs.renameSync(tmp, filePath);
+  return normalized;
+}
+
+// ─── QQ OneBot (user-level) ────────────────────────────────────
+
+export function getUserQQOneBotConfig(
+  userId: string,
+): UserQQOneBotConfig | null {
+  const filePath = path.join(userImDir(userId), 'qq-onebot.json');
+  try {
+    if (!fs.existsSync(filePath)) return null;
+    const content = fs.readFileSync(filePath, 'utf-8');
+    const parsed = JSON.parse(content) as Record<string, unknown>;
+    if (parsed.version !== 1) return null;
+
+    const stored = parsed as unknown as StoredQQOneBotProviderConfigV1;
+    const secret = decryptChannelSecret<QQOneBotSecretPayload>(stored.secret);
+    return {
+      wsUrl: ((stored.wsUrl as string) ?? '').trim(),
+      accessToken: secret.accessToken,
+      enabled: stored.enabled,
+      updatedAt: stored.updatedAt || null,
+    };
+  } catch (err) {
+    logger.warn({ err, userId }, 'Failed to read user QQOneBot config');
+    return null;
+  }
+}
+
+export function saveUserQQOneBotConfig(
+  userId: string,
+  next: Omit<UserQQOneBotConfig, 'updatedAt'>,
+): UserQQOneBotConfig {
+  const normalized: UserQQOneBotConfig = {
+    wsUrl: ((next.wsUrl as string) ?? '').trim(),
+    accessToken: typeof next.accessToken === 'string' ? next.accessToken.trim() : '',
+    enabled: next.enabled,
+    updatedAt: new Date().toISOString(),
+  };
+
+  const payload: StoredQQOneBotProviderConfigV1 = {
+    version: 1,
+    wsUrl: normalized.wsUrl,
+    enabled: normalized.enabled,
+    updatedAt: normalized.updatedAt || new Date().toISOString(),
+    secret: encryptChannelSecret<QQOneBotSecretPayload>({
+      accessToken: normalized.accessToken,
+    }),
+  };
+
+  const dir = userImDir(userId);
+  fs.mkdirSync(dir, { recursive: true });
+  const filePath = path.join(dir, 'qq-onebot.json');
   const tmp = `${filePath}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + '\n', 'utf-8');
   fs.renameSync(tmp, filePath);

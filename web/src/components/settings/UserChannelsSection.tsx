@@ -1,6 +1,7 @@
 import { FeishuChannelCard } from './FeishuChannelCard';
 import { TelegramChannelCard } from './TelegramChannelCard';
 import { QQChannelCard } from './QQChannelCard';
+import { QQOneBotChannelCard } from './QQOneBotChannelCard';
 import { WeChatChannelCard } from './WeChatChannelCard';
 import { DingTalkChannelCard } from './DingTalkChannelCard';
 
@@ -13,6 +14,7 @@ export function UserChannelsSection() {
       <FeishuChannelCard />
       <TelegramChannelCard />
       <QQChannelCard />
+      <QQOneBotChannelCard />
       <WeChatChannelCard />
       <DingTalkChannelCard />
     </div>

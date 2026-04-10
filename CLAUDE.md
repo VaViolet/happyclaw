@@ -34,6 +34,7 @@ HappyClaw 是一个自托管的多用户 AI Agent 系统：
 | `src/feishu.ts` | 飞书连接工厂（`createFeishuConnection`）：WebSocket 长连接、消息去重（LRU 1000 条 / 30min TTL）、富文本卡片、Reaction；`file` 消息下载到工作区；`post` 图文消息仅提取文字 |
 | `src/telegram.ts` | Telegram 连接工厂（`createTelegramConnection`）：Bot API Long Polling、Markdown → HTML 转换、长消息分片（3800 字符）；`message:photo` 下载为 base64 供 Vision；`message:document` 下载文件到工作区 |
 | `src/qq.ts` | QQ 连接工厂（`createQQConnection`）：Bot API v2 WebSocket 长连接、OAuth Token 管理、C2C 私聊 + 群聊 @Bot、消息去重（LRU 1000 条 / 30min TTL）、Markdown → 纯文本、长消息分片（5000 字符）、图片下载为 base64 供 Vision |
+| `src/qq-onebot.ts` | QQ OneBot v11 连接工厂（`createQQOneBotConnection`）：通过 WebSocket 连接 NapCat/go-cqhttp、自动重连 + 心跳检测、OneBot 消息段解析（text/image/at/reply/file/forward/record）、消息去重（LRU 1000 条 / 30min TTL）、图片下载为 base64 供 Vision、配对码认证 |
 | `src/dingtalk.ts` | 钉钉连接工厂（`createDingTalkConnection`）：Stream 协议长连接、消息去重（LRU 1000 条 / 30min TTL）；支持 `text`、`picture`（通过 downloadCode 下载）和 `image`（通过 contentUrl 下载）；图片超过 5MB 不发 base64，仅保存到 `downloads/dingtalk/` |
 | `src/dingtalk-streaming-card.ts` | 钉钉 AI Card 流式响应控制器（打字机效果） |
 | `src/im-downloader.ts` | IM 文件下载工具：`saveDownloadedFile()` 将 Buffer 写入 `downloads/{channel}/{YYYY-MM-DD}/`，支持 `feishu`/`telegram`/`qq`/`dingtalk` 通道，处理路径安全、文件名冲突和 50MB 限制 |
@@ -429,6 +430,11 @@ scripts/                      # 构建辅助脚本
 - `POST /api/config/user-im/qq/pairing-code`（生成 QQ 配对码）
 - `GET /api/config/user-im/qq/paired-chats`（已配对的 QQ 聊天列表）
 - `DELETE /api/config/user-im/qq/paired-chats/:jid`（移除 QQ 配对）
+- `GET|PUT /api/config/user-im/qqob`（用户级 QQ OneBot IM 配置，GET 返回 `connected` 字段）
+- `POST /api/config/user-im/qqob/test`（QQ OneBot WebSocket 连通性测试）
+- `POST /api/config/user-im/qqob/pairing-code`（生成 QQ OneBot 配对码）
+- `GET /api/config/user-im/qqob/paired-chats`（已配对的 QQ OneBot 聊天列表）
+- `DELETE /api/config/user-im/qqob/paired-chats/:jid`（移除 QQ OneBot 配对）
 - `GET|PUT /api/config/user-im/dingtalk`（用户级钉钉 IM 配置，GET 返回 `connected` 字段）
 
 ### 任务

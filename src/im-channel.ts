@@ -29,6 +29,11 @@ import {
   type DingTalkConnection,
   type DingTalkConnectionConfig,
 } from './dingtalk.js';
+import {
+  createQQOneBotConnection,
+  type QQOneBotConnection,
+  type QQOneBotConnectionConfig,
+} from './qq-onebot.js';
 import { logger } from './logger.js';
 import type { FeishuMessageMeta } from './types.js';
 import {
@@ -641,6 +646,90 @@ export function createDingTalkChannel(
     ): Promise<StreamingSession | undefined> {
       if (!inner?.createStreamingSession) return undefined;
       return inner.createStreamingSession(chatId, onCardCreated);
+    },
+  };
+
+  return channel;
+}
+
+// ─── QQ OneBot Adapter ──────────────────────────────────────────
+
+export function createQQOneBotChannel(
+  config: QQOneBotConnectionConfig,
+): IMChannel {
+  let inner: QQOneBotConnection | null = null;
+
+  const channel: IMChannel = {
+    channelType: 'qqob',
+
+    async connect(opts: IMChannelConnectOpts): Promise<boolean> {
+      inner = createQQOneBotConnection(config);
+      try {
+        await inner.connect({
+          onReady: opts.onReady,
+          onNewChat: opts.onNewChat,
+          isChatAuthorized: opts.isChatAuthorized ?? (() => true),
+          onPairAttempt: opts.onPairAttempt,
+          onCommand: opts.onCommand,
+          ignoreMessagesBefore: opts.ignoreMessagesBefore,
+          resolveGroupFolder: opts.resolveGroupFolder,
+          resolveEffectiveChatJid: opts.resolveEffectiveChatJid,
+          onAgentMessage: opts.onAgentMessage,
+        });
+        return inner.isConnected();
+      } catch (err) {
+        logger.error({ err }, 'QQOneBot channel connect failed');
+        inner = null;
+        return false;
+      }
+    },
+
+    async disconnect(): Promise<void> {
+      if (inner) {
+        await inner.disconnect();
+        inner = null;
+      }
+    },
+
+    async sendMessage(
+      chatId: string,
+      text: string,
+      localImagePaths?: string[],
+    ): Promise<void> {
+      if (!inner) {
+        logger.warn(
+          { chatId },
+          'QQOneBot channel not connected, skip sending message',
+        );
+        return;
+      }
+      await inner.sendMessage(chatId, text, localImagePaths);
+    },
+
+    async sendImage(
+      chatId: string,
+      imageBuffer: Buffer,
+      mimeType: string,
+      caption?: string,
+      fileName?: string,
+    ): Promise<void> {
+      if (!inner) {
+        logger.warn(
+          { chatId },
+          'QQOneBot channel not connected, skip sending image',
+        );
+        return;
+      }
+      await inner.sendImage(chatId, imageBuffer, mimeType, caption, fileName);
+    },
+
+    async setTyping(chatId: string, isTyping: boolean): Promise<void> {
+      if (!inner || !isTyping) return;
+      await inner.sendChatAction(chatId, 'typing');
+    },
+
+    isConnected(): boolean {
+      return inner?.isConnected() ?? false;
     },
   };
 

@@ -29,6 +29,10 @@ export function SetupChannelsPage() {
   const [qqAppId, setQqAppId] = useState('');
   const [qqAppSecret, setQqAppSecret] = useState('');
 
+  // QQ OneBot
+  const [qqobWsUrl, setQqobWsUrl] = useState('');
+  const [qqobAccessToken, setQqobAccessToken] = useState('');
+
   // WeChat
   const [wechatQROpen, setWechatQROpen] = useState(false);
   const [wechatConnected, setWechatConnected] = useState(false);
@@ -49,8 +53,9 @@ export function SetupChannelsPage() {
     const hasFeishu = feishuAppId.trim() || feishuAppSecret.trim();
     const hasTelegram = telegramBotToken.trim();
     const hasQQ = qqAppId.trim() || qqAppSecret.trim();
+    const hasQQOB = qqobWsUrl.trim();
 
-    if (!hasFeishu && !hasTelegram && !hasQQ) {
+    if (!hasFeishu && !hasTelegram && !hasQQ && !hasQQOB) {
       navigate('/chat', { replace: true });
       return;
     }
@@ -94,6 +99,15 @@ export function SetupChannelsPage() {
           appSecret: qqAppSecret.trim(),
           enabled: true,
         });
+      }
+
+      if (hasQQOB) {
+        const payload: Record<string, string | boolean> = {
+          wsUrl: qqobWsUrl.trim(),
+          enabled: true,
+        };
+        if (qqobAccessToken.trim()) payload.accessToken = qqobAccessToken.trim();
+        await api.put('/api/config/user-im/qqob', payload);
       }
 
       navigate('/chat', { replace: true });
@@ -194,6 +208,36 @@ export function SetupChannelsPage() {
                   value={qqAppSecret}
                   onChange={(e) => setQqAppSecret(e.target.value)}
                   placeholder="输入 QQ Bot App Secret"
+                />
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* QQ OneBot */}
+        <Card className="shadow-sm">
+          <CardContent>
+            <h2 className="text-base font-semibold text-foreground mb-3">QQ (OneBot)</h2>
+            <p className="text-xs text-muted-foreground mb-3">
+              通过 OneBot v11 协议连接 NapCat / go-cqhttp，在 QQ 中与 AI 对话。
+            </p>
+            <div className="grid md:grid-cols-2 gap-3">
+              <div>
+                <Label className="mb-1">WebSocket 地址</Label>
+                <Input
+                  type="text"
+                  value={qqobWsUrl}
+                  onChange={(e) => setQqobWsUrl(e.target.value)}
+                  placeholder="ws://127.0.0.1:3001"
+                />
+              </div>
+              <div>
+                <Label className="mb-1">Access Token（可选）</Label>
+                <Input
+                  type="password"
+                  value={qqobAccessToken}
+                  onChange={(e) => setQqobAccessToken(e.target.value)}
+                  placeholder="OneBot 访问令牌"
                 />
               </div>
             </div>
